@@ -18,7 +18,7 @@
 //!   keys                     print the keys of the contact list
 //!   dark [off|system]        choose the dark scheme, the light one, the system's
 //!   settings [off]           open or close the settings
-//!   connect <server> <token> | signout   the first page's button, and the way back
+//!   connect <server> <email> <password> | signout   the first page's button, and the way back
 
 use super::{App, with_app};
 use slint::ComponentHandle;
@@ -117,9 +117,10 @@ impl App {
                 self.buddy.invoke_filter_edited(rest.into());
             }
             "connect" => {
-                if let Some((server, token)) = rest.split_once(' ') {
+                if let [server, email, password] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] {
                     self.buddy.set_server(server.into());
-                    self.buddy.set_token(token.into());
+                    self.buddy.set_email(email.into());
+                    self.buddy.set_password(password.into());
                     self.buddy.invoke_connect();
                 }
             }

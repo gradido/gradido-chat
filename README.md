@@ -12,17 +12,15 @@ web chat.
 cargo run --release
 ```
 
-1. Sign in to your community in the browser.
-2. Copy your token: developer tools → console →
-   `JSON.parse(localStorage['gradido-frontend']).token`
-3. Enter the community's address (e.g. `https://gradido.example`) and the
-   token in the first page.
+Enter the community's address (e.g. `https://gradido.example`), your email
+and your password in the first page.
 
-The token of a Gradido session is short-lived (ten minutes by default). Every
-answer of the server brings a fresh one; the program takes it each time, so it
-stays signed in while it runs, and keeps the newest one in the system's
-keyring for the next start. After a longer pause the token has run out and a
-fresh one has to be copied.
+The program signs in like the wallet with "Stay signed in": the password
+gives a session of an hour, which starts the device's long-lived sign-in
+(`startLiteSession`). Its token is kept in the system's keyring and runs as
+long as it was used within the last 30 days; signing out ends it on the
+server too. It reaches the chat, not what moves Gradido. Needs a Gradido
+release with the long-lived sign-in.
 
 ## What it does
 
@@ -57,7 +55,7 @@ goes when the release with the feature is out (`COMMIT_WITHOUT_REPLIES` in
 
 Windows and Linux. Linux needs a Secret Service (GNOME Keyring, KWallet) for
 the keyring and a StatusNotifierItem host for the tray icon; without them the
-program runs, the token then lasts only as long as it does.
+program runs, the sign-in then lasts only as long as it does.
 
 macOS, iOS and Android are prepared, not built: everything system-specific is
 in `src/platform/`, each file with the arm to add; the credential stores are
@@ -81,7 +79,7 @@ libasound2-dev libdbus-1-dev`.
 
 A debug build takes commands on standard input (`open first`, `type …`,
 `send`, …; see `src/app/debug.rs`), and starts a session directly when
-`GRADIDO_CHAT_SERVER` and `GRADIDO_CHAT_TOKEN` are set.
+`GRADIDO_CHAT_SERVER` and `GRADIDO_CHAT_TOKEN` (a `lite_…` token or a JWT) are set.
 
 ## License
 

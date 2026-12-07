@@ -1,8 +1,9 @@
 //! The one HTTP endpoint of a Gradido community: GraphQL over POST.
 //!
-//! There is no socket and no push. The session is a short-lived JWT; every
-//! authorized answer carries a fresh one in the `token` response header, and
-//! taking it each time is what keeps the program signed in.
+//! There is no socket and no push. Signing in with the password gives a JWT of
+//! an hour (in the `token` response header); with it the program starts the
+//! device's long-lived sign-in (`startLiteSession`), a `lite_…` token that runs
+//! as long as it was used in the last 30 days and is what the program keeps.
 
 pub mod documents;
 pub mod types;
@@ -15,7 +16,7 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ApiError {
-    /// `403.13`: the token is past its time. Only a fresh one from the browser helps.
+    /// `403.13`: the token is past its time or was ended. Only signing in again helps.
     SessionExpired,
     /// The server said no; the text is its `CODE: REASON`.
     Refused(String),
@@ -123,6 +124,10 @@ impl Client {
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .and_then(|version| version["commit"].as_str().map(str::to_string));
         self.replies.store(commit.as_deref() != Some(COMMIT_WITHOUT_REPLIES), Ordering::Relaxed);
+    }
+
+    pub fn set_token(&self, token: &str) {
+        *self.token.lock().unwrap() = token.to_string();
     }
 
     /// The newest token, the one to keep for the next start.

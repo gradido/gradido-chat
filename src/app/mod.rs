@@ -22,7 +22,7 @@ use slint::{ComponentHandle, SharedString};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use worker::Worker;
 
 thread_local! {
@@ -63,7 +63,10 @@ pub struct App {
     /// Pictures, so that a slow one never holds up a message.
     pub(crate) media: Option<Worker>,
     pub(crate) keep_token: bool,
-    pub(crate) token_saved: Option<(String, Instant)>,
+    /// Signed in with the password in this run: only then is the sign-in ours to end at the quit.
+    pub(crate) signed_in_here: bool,
+    /// Waiting for the server's logout; a quit meanwhile does not wait.
+    pub(crate) signing_out: bool,
 
     pub(crate) me: Option<Me>,
     pub(crate) contacts: Vec<Contact>,
@@ -126,8 +129,9 @@ impl App {
 
     // ---------------------------------------------------------------- session
 
-    /// From the first page, or at the start with what the keyring held.
-    fn connect(&mut self, server: String, token: String) {
+    /// From the first page with `credentials` (email, password), or at the
+    /// start with the token the keyring held.
+    fn connect(&mut self, server: String, token: String, credentials: Option<(String, String)>) {
         self.buddy.set_connecting(true);
         self.buddy.set_setup_error(SharedString::new());
         self.session += 1;
@@ -137,10 +141,17 @@ impl App {
         self.main = Some(Worker::new(client.clone(), session));
         self.media = Some(Worker::new(client, session));
         self.settings.server = server;
+        self.signed_in_here = credentials.is_some();
         self.ask(
             |client| {
                 // TEMPORARY, see `COMMIT_WITHOUT_REPLIES` in src/api/mod.rs.
                 client.ask_version();
+                if let Some((email, password)) = credentials {
+                    // The answer's header carries the JWT of the hour, which starts the long-lived sign-in.
+                    client.call::<serde_json::Value>(documents::LOGIN, json!({ "email": email, "password": password }), "login")?;
+                    let lite = client.call::<String>(documents::START_LITE_SESSION, json!({}), "startLiteSession")?;
+                    client.set_token(&lite);
+                }
                 client.call::<Me>(documents::VERIFY_LOGIN, json!({}), "verifyLogin")
             },
             |app, result| match result {
@@ -164,9 +175,9 @@ impl App {
         self.buddy.set_offline(false);
         self.me = Some(me);
         self.buddy.set_connecting(false);
-        self.buddy.set_token(SharedString::new());
+        self.buddy.set_password(SharedString::new());
         self.buddy.set_page(1);
-        self.save_token(true);
+        self.save_token();
         self.load_lists();
         self.poll_start();
     }
@@ -176,6 +187,7 @@ impl App {
             ApiError::Network(_) => self.t("app.setup.failedNetwork"),
             ApiError::SessionExpired => self.t("app.setup.failedToken"),
             ApiError::Refused(message) if message.starts_with("401") => self.t("app.setup.failedToken"),
+            ApiError::Refused(message) if message == "No user with this credentials" => self.t("app.setup.failedLogin"),
             ApiError::Refused(message) => self.t_with("app.setup.failed", &[("reason", message)]),
         };
         // A token that no longer counts is not worth keeping.
@@ -202,7 +214,7 @@ impl App {
         self.avatars_asked.clear();
         self.pictures.clear();
         self.layer = layers::Layer::None;
-        self.token_saved = None;
+        self.signing_out = false;
         let _ = self.chat.hide();
         self.show_tabs();
         self.chat.set_layer(0);
@@ -212,12 +224,33 @@ impl App {
         self.set_unread_mark(false);
     }
 
-    fn sign_out(&mut self) {
-        token_store::forget(&self.settings.server);
-        self.leave_session();
+    /// Ends the long-lived sign-in on the server, showing that it waits; `then`
+    /// runs once the server answered (or did not, after the client's timeout).
+    fn log_out(&mut self, then: impl FnOnce(&mut App) + Send + 'static) {
+        let Some(client) = self.client.clone() else { return then(self) };
+        self.signing_out = true;
+        // No more answers or beats that would write over the status.
+        self.session += 1;
+        self.poll = poll::Poll::default();
+        self.buddy.set_offline(false);
+        self.buddy.set_status(self.t("app.signingOut").into());
+        let _ = self.buddy.show();
+        std::thread::spawn(move || {
+            let _ = client.call::<bool>(documents::LOGOUT, json!({ "liteToken": client.token() }), "logout");
+            let _ = slint::invoke_from_event_loop(move || with_app(then));
+        });
     }
 
-    /// The session ended on the server's side: only a fresh token helps.
+    fn sign_out(&mut self) {
+        if self.signing_out {
+            return;
+        }
+        // At once, so that a quit during the wait does not leave it for the next start.
+        token_store::forget(&self.settings.server);
+        self.log_out(|app| app.leave_session());
+    }
+
+    /// The session ended on the server's side: only signing in again helps.
     pub(crate) fn session_expired(&mut self) {
         token_store::forget(&self.settings.server);
         self.leave_session();
@@ -225,26 +258,22 @@ impl App {
         let _ = self.buddy.show();
     }
 
-    /// Every answer brings a fresh token. The keyring gets it at most once a
-    /// minute — and at the end, which is the one that matters for the next start.
-    pub(crate) fn save_token(&mut self, now: bool) {
-        if !self.keep_token {
-            return;
-        }
-        let Some(client) = &self.client else { return };
-        let token = client.token();
-        let due = match &self.token_saved {
-            Some((saved, at)) => *saved != token && (now || at.elapsed() > Duration::from_secs(60)),
-            None => true,
-        };
-        if due && token_store::save(&self.settings.server, &token) {
-            self.token_saved = Some((token, Instant::now()));
+    /// The long-lived token does not change while it runs: kept once, at the sign-in.
+    fn save_token(&self) {
+        if let (true, Some(client)) = (self.keep_token, &self.client) {
+            token_store::save(&self.settings.server, &client.token());
         }
     }
 
     fn quit(&mut self) {
-        self.save_token(true);
         self.settings.save();
+        // Without "Stay signed in" the token dies with the program: the server's sign-in goes with it.
+        // A quit while that is under way already does not wait.
+        if self.signed_in_here && !self.keep_token && !self.signing_out {
+            return self.log_out(|_| {
+                let _ = slint::quit_event_loop();
+            });
+        }
         let _ = slint::quit_event_loop();
     }
 
@@ -331,7 +360,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
             main: None,
             media: None,
             keep_token: from_keyring && token_store::available(),
-            token_saved: None,
+            signed_in_here: false,
+            signing_out: false,
             me: None,
             contacts: Vec::new(),
             groups: Vec::new(),
@@ -354,7 +384,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let _ = tray.show();
     }
     if let Some(token) = stored {
-        with_app(move |app| app.connect(server, token));
+        with_app(move |app| app.connect(server, token, None));
     }
 
     #[cfg(debug_assertions)]
@@ -370,10 +400,11 @@ fn wire(buddy: &BuddyWindow, chat: &ChatWindow, tray: Option<&Tray>) {
     let weak = buddy.as_weak();
     buddy.on_connect(move || {
         let Some(buddy) = weak.upgrade() else { return };
-        let (server, token, keep) = (buddy.get_server().to_string(), buddy.get_token().to_string(), buddy.get_keep_token());
+        let credentials = (buddy.get_email().trim().to_string(), buddy.get_password().to_string());
+        let (server, keep) = (buddy.get_server().to_string(), buddy.get_keep_token());
         with_app(move |app| {
             app.keep_token = keep && token_store::available();
-            app.connect(server, token);
+            app.connect(server, String::new(), Some(credentials));
         });
     });
     buddy.on_filter_edited(|text| {
@@ -410,10 +441,12 @@ fn wire(buddy: &BuddyWindow, chat: &ChatWindow, tray: Option<&Tray>) {
                 stays = app.as_ref().is_some_and(|app| app.settings.stay_in_tray && app.tray.is_some());
             }
         });
-        if !stays {
-            with_app(|app| app.quit());
+        if stays {
+            return slint::CloseRequestResponse::HideWindow;
         }
-        slint::CloseRequestResponse::HideWindow
+        // Stays up while the quit waits for the server, to show that it does.
+        with_app(|app| app.quit());
+        slint::CloseRequestResponse::KeepWindowShown
     });
 
     // --- tray ---
