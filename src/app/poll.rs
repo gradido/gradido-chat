@@ -121,7 +121,6 @@ impl App {
                 if !beat.messages.is_empty() || unread_changed {
                     self.load_lists();
                 }
-                self.save_token(false);
             }
             Err(ApiError::SessionExpired) => return self.session_expired(),
             Err(ApiError::Refused(message)) if message.starts_with("401") => return self.session_expired(),

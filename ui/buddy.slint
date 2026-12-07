@@ -1,5 +1,5 @@
 // The contact list: the narrow window an instant messenger always had.
-// It also holds the first page, where server and token are entered.
+// It also holds the first page, where server, email and password are entered.
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Tr, Icons } from "theme.slint";
@@ -142,7 +142,8 @@ export component BuddyWindow inherits Window {
 
     // --- setup ---
     in-out property <string> server;
-    in-out property <string> token;
+    in-out property <string> email;
+    in-out property <string> password;
     in-out property <bool> keep-token: true;
     in property <bool> keyring-available: true;
     in property <bool> connecting;
@@ -330,22 +331,26 @@ export component BuddyWindow inherits Window {
             accepted => { root.connect(); }
         }
         Text {
-            text: Tr.t("app.setup.token");
+            text: Tr.t("app.setup.email");
             color: Theme.text;
             font-size: Theme.small;
             font-weight: 600;
         }
         Field {
-            text <=> root.token;
-            placeholder: Tr.t("app.setup.tokenPlaceholder");
-            password: true;
+            text <=> root.email;
+            placeholder: Tr.t("app.setup.emailPlaceholder");
             accepted => { root.connect(); }
         }
         Text {
-            text: Tr.t("app.setup.tokenHint");
-            color: Theme.text-muted;
-            font-size: Theme.tiny;
-            wrap: word-wrap;
+            text: Tr.t("app.setup.password");
+            color: Theme.text;
+            font-size: Theme.small;
+            font-weight: 600;
+        }
+        Field {
+            text <=> root.password;
+            password: true;
+            accepted => { root.connect(); }
         }
         if keyring-available: Check {
             text: Tr.t("app.setup.keep");
@@ -368,7 +373,7 @@ export component BuddyWindow inherits Window {
             padding-top: 6px;
             PillButton {
                 text: connecting ? Tr.t("app.setup.connecting") : Tr.t("app.setup.connect");
-                enabled: !connecting && root.server != "" && root.token != "";
+                enabled: !connecting && root.server != "" && root.email != "" && root.password != "";
                 clicked => { root.connect(); }
             }
         }

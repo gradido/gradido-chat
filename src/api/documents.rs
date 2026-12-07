@@ -30,6 +30,11 @@ macro_rules! with_group_fields {
     };
 }
 
+// The wallet's sign-in (frontend/src/graphql/mutations.js): password, then the device's long-lived token.
+pub const LOGIN: &str = "mutation($email: String!, $password: String!) { login(email: $email, password: $password) { gradidoID } }";
+pub const START_LITE_SESSION: &str = "mutation { startLiteSession }";
+pub const LOGOUT: &str = "mutation($liteToken: String) { logout(liteToken: $liteToken) }";
+
 pub const VERIFY_LOGIN: &str = "query { verifyLogin { gradidoID communityUuid alias firstName lastName language transfersInChat avatarColorIndex avatar } }";
 
 pub const CONTACTS: &str = "query($pageSize: Int!) { contactList(currentPage: 1, pageSize: $pageSize) { count contacts {

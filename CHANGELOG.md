@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Signs in with email and password; keeps the long-lived sign-in of the
+  wallet's "Stay signed in" (30 days since the last use) instead of the
+  token of an hour. Signing out ends it on the server, and so does quitting
+  when "Stay signed in" was not chosen.
+
 ## 0.1.0 — 2026-10-10
 
 The first release: a native desktop client for the chat of a Gradido
